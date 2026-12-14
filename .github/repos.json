@@ -257,7 +257,7 @@
         "respecVersion": "37.2.0"
       },
       "geonovum-dashboard": {
-        "updateAllow": true,
+        "updateAllow": false,
         "respecBuildUrl": "https://gitdocumentatie.logius.nl/publicatie/respec/builds/respec-nlgov.js",
         "respecVersion": "37.2.0"
       },
