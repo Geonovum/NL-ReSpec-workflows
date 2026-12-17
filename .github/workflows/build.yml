@@ -120,6 +120,10 @@ jobs:
       - name: Generate HTML snapshot
         run: npx --yes respec@37.3.2 --localhost --disable-sandbox --timeout 120 --src index.html --out snapshot.html
 
+      # ReSpec eindigt ook zonder fout als gedeelde teksten niet opgehaald konden worden.
+      - name: Controleer of de snapshot volledig is
+        run: node "$TOOLING_DIR/.github/workflows/check-snapshot-complete.mjs" snapshot.html
+
       - name: Normaliseer mermaid-diagrammen in snapshot
         run: |
           set -euo pipefail

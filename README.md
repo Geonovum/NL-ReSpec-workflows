@@ -16,6 +16,7 @@ README van [NL-ReSpec-template](https://github.com/Geonovum/NL-ReSpec-template).
 | `.github/workflows/build.yml` | Snapshot, Mermaid-normalisatie, PDF en controles (HTML, WCAG, links) |
 | `.github/workflows/publish.yml` | Publicatie naar docs.geostandaarden.nl |
 | `.github/workflows/visual-regression-reusable.yml` | Visuele vergelijking van snapshots |
+| `.github/workflows/check-snapshot-complete.mjs` | Laat de build stoppen als ReSpec teksten of de kop niet heeft ingevoegd |
 | `.github/workflows/normalize-mermaid-svg.mjs`, `pdf.js`, `.github/mermaid-svg/` | Hulpbestanden die `build.yml` zelf ophaalt |
 | `.github/actions/validate-html`, `.github/actions/check-links` | HTML- en linkcontrole, gedeeld door `build.yml` en de PR-controle van docs.geostandaarden.nl; versies staan alleen hier |
 | `document-repo/.github/workflows/` | De aanroepende workflows (`main.yml`, `visual-regression.yml`) die naar documentrepos worden uitgerold |
