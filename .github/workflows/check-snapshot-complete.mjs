@@ -1,6 +1,6 @@
 // Controleert of ReSpec het document volledig heeft opgebouwd.
-// ReSpec breekt een onderdeel na 15 seconden af (bijvoorbeeld het ophalen van
-// gedeelde teksten), maar schrijft de snapshot toch weg en eindigt zonder fout.
+// Kan ReSpec gedeelde teksten of instellingen niet ophalen, bijvoorbeeld omdat de
+// server niet bereikbaar is, dan schrijft het de snapshot toch weg zonder fout.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
