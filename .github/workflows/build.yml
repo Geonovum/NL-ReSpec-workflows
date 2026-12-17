@@ -107,12 +107,13 @@ jobs:
       - name: Prepare directories
         run: |
           mkdir -p "$RUNNER_TEMP/nl-respec-validation"
-          
-          if [[ "${{ steps.config.outputs.pdf }}" == 'true' ]]; then
-            pdf_uri="${{ steps.config.outputs.pdf_uri }}"
-            # echo "${pdf_uri%/*}"
-            mkdir -p "${pdf_uri%/*}"
-          fi
+
+      - name: Prepare directories PDF
+        if: ${{ steps.config.outputs.pdf == 'true' }}
+        run: |
+          pdf_uri="${{ steps.config.outputs.pdf_uri }}"
+          # echo "${pdf_uri%/*}"
+          mkdir -p "${pdf_uri%/*}"
 
       - name: Blokkeer raw.githubusercontent.com-links in bronbestand
         shell: bash
@@ -192,11 +193,6 @@ jobs:
           mkdir -p "$PUBLICATION_DIR"
           cp snapshot.html "$PUBLICATION_DIR/index.html"
 
-          if [[ "${{ steps.config.outputs.pdf }}" == 'true' ]]; then
-            pdf_uri="${{ steps.config.outputs.pdf_uri }}"
-            cp -R "${pdf_uri%/*}" "$PUBLICATION_DIR/"
-          fi
-
           for dir in data media js css; do
             if [[ -d "$dir" ]]; then
               cp -R "$dir" "$PUBLICATION_DIR/"
@@ -206,6 +202,13 @@ jobs:
           find "$PUBLICATION_DIR" -type f \
             \( -name '*.respec.html' -o -name '*.respec.catalog.xhtml' \) \
             -delete
+
+      - name: Prepare publication for validation PDF
+        if: ${{ steps.config.outputs.pdf == 'true' }}
+        run: |
+          PUBLICATION_DIR="$GITHUB_WORKSPACE/publication-validation"
+          pdf_uri="${{ steps.config.outputs.pdf_uri }}"
+          cp -R "${pdf_uri%/*}" "$PUBLICATION_DIR/"
 
       # Dezelfde controle (versie en opties) draait bij de PR-controle van
       # docs.geostandaarden.nl; zie .github/actions/.
