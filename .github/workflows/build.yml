@@ -85,9 +85,34 @@ jobs:
           echo "should_commit=true" >> "$GITHUB_OUTPUT"
           echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
 
+      - name: Check for alternateFormats via Node
+        id: config
+        run: |
+          # Maak config require-baar
+          cp ./js/config.js config.js
+          echo "module.exports = { respecConfig };" >> config.js
+
+          # Laat Node bepalen of er een PDF entry is (en exitcode gebruiken)
+          if node -e "const {respecConfig}=require('./config.js');
+            const ok = Array.isArray(respecConfig.alternateFormats)
+            && respecConfig.alternateFormats.some(f => f && f.label==='pdf' && f.uri);
+            if (!ok) process.exit(1);" ; then
+            uri=$(node -e "const {respecConfig}=require('./config.js'); console.log(((respecConfig.alternateFormats||[]).find((f) => f.label==='pdf' && f.uri)|| {uri:null}).uri);") 
+            echo "pdf_uri=$uri" >> $GITHUB_OUTPUT
+            echo "pdf=true" >> $GITHUB_OUTPUT
+          else
+            echo "pdf=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: Prepare directories
         run: |
-          mkdir -p static "$RUNNER_TEMP/nl-respec-validation"
+          mkdir -p "$RUNNER_TEMP/nl-respec-validation"
+          
+          if [[ "${{ steps.config.outputs.pdf }}" == 'true' ]]; then
+            pdf_uri="${{ steps.config.outputs.pdf_uri }}"
+            # echo "${pdf_uri%/*}"
+            mkdir -p "${pdf_uri%/*}"
+          fi
 
       - name: Blokkeer raw.githubusercontent.com-links in bronbestand
         shell: bash
@@ -132,6 +157,32 @@ jobs:
             node scripts/check-localized-header-links.mjs snapshot.html
           fi
 
+      - name: Copy pdf.js if needed
+        if: ${{ steps.config.outputs.pdf == 'true' }}
+        run: cp "$TOOLING_DIR/.github/workflows/pdf.js" .
+
+      - name: Generate PDF(s)
+        if: ${{ steps.config.outputs.pdf == 'true' }}
+        run: |
+          cp ./js/config.js config.js
+          echo "module.exports = { respecConfig };" >> config.js
+          echo "var window = {respecMermaid:{createFigures:null}};" | cat - config.js > temp && mv temp config.js
+          npm install puppeteer
+          python3 -m http.server 8081 >/dev/null 2>&1 &
+          # wacht tot de lokale server draait
+          for i in {1..30}; do
+            if curl -sf http://localhost:8081/snapshot.html > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:8081/snapshot.html > /dev/null || (echo "Local HTTP server on 8081 not reachable"; exit 1)
+          rm -f *.pdf
+          PDF_SNAPSHOT_URL=http://localhost:8081/snapshot.html node pdf.js
+          echo $PDF_SNAPSHOT_URL
+          # echo "pdf_uri=${{ steps.config.outputs.pdf_uri }}"
+          # mv *.pdf ${{ steps.config.outputs.pdf_uri }}
+
       - name: Prepare publication for validation
         run: |
           set -euo pipefail
@@ -140,6 +191,11 @@ jobs:
           rm -rf "$PUBLICATION_DIR"
           mkdir -p "$PUBLICATION_DIR"
           cp snapshot.html "$PUBLICATION_DIR/index.html"
+
+          if [[ "${{ steps.config.outputs.pdf }}" == 'true' ]]; then
+            pdf_uri="${{ steps.config.outputs.pdf_uri }}"
+            cp -R "${pdf_uri%/*}" "$PUBLICATION_DIR/"
+          fi
 
           for dir in data media js css; do
             if [[ -d "$dir" ]]; then
@@ -158,47 +214,7 @@ jobs:
         uses: ./.nl-respec-tooling/.github/actions/validate-html
         with:
           directory: publication-validation
-
-      - name: Check for alternateFormats via Node
-        id: config
-        run: |
-          # Maak config require-baar
-          cp ./js/config.js config.js
-          echo "module.exports = { respecConfig };" >> config.js
-
-          # Laat Node bepalen of er een PDF entry is (en exitcode gebruiken)
-          if node -e "const {respecConfig}=require('./config.js');
-            const ok = Array.isArray(respecConfig.alternateFormats)
-              && respecConfig.alternateFormats.some(f => f && f.label==='pdf' && f.uri);
-            if (!ok) process.exit(1);" ; then
-            echo "grep=true" >> $GITHUB_OUTPUT
-          else
-            echo "grep=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Copy pdf.js if needed
-        if: ${{ steps.config.outputs.grep == 'true' }}
-        run: cp "$TOOLING_DIR/.github/workflows/pdf.js" .
-
-      - name: Generate PDF(s)
-        if: ${{ steps.config.outputs.grep == 'true' }}
-        run: |
-          cp ./js/config.js config.js
-          echo "module.exports = { respecConfig };" >> config.js
-          echo "var window = {respecMermaid:{createFigures:null}};" | cat - config.js > temp && mv temp config.js
-          npm install puppeteer
-          python3 -m http.server 8081 >/dev/null 2>&1 &
-          # wacht tot de lokale server draait
-          for i in {1..30}; do
-            if curl -sf http://localhost:8081/snapshot.html > /dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          curl -sf http://localhost:8081/snapshot.html > /dev/null || (echo "Local HTTP server on 8081 not reachable"; exit 1)
-          rm -f *.pdf
-          PDF_SNAPSHOT_URL=http://localhost:8081/snapshot.html node pdf.js
-          mv *.pdf static/
+          #todo ignore: ${{ steps.config.outputs.pdf_uri }}
 
       - name: Serve snapshot over HTTP
         run: |
@@ -326,22 +342,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          if [[ "${{ steps.config.outputs.grep }}" == "true" ]] && ls static/*.pdf 1>/dev/null 2>&1; then
-            mv static/*.pdf .
+          if [[ "${{ steps.config.outputs.pdf }}" == "true" ]] && ls ${{ steps.config.outputs.pdf_uri }} 1>/dev/null 2>&1; then
+            git add ${{ steps.config.outputs.pdf_uri }}
           fi
 
           git add snapshot.html
-
-          if compgen -G "*.pdf" > /dev/null; then
-            git add *.pdf
-          fi
 
           if git diff --cached --quiet; then
             echo "No changes to commit"
             exit 0
           fi
 
-          git commit -m "Snapshot gegenereerd"
+          if [[ "${{ steps.config.outputs.pdf }}" == "true" ]] then
+            git commit -m "Snapshot en pdf gegenereerd"
+          else
+            git commit -m "Snapshot gegenereerd"
+          fi
 
           TARGET_BRANCH="${{ steps.commit-target.outputs.target_branch }}"
           git push origin HEAD:"$TARGET_BRANCH"
@@ -349,13 +365,13 @@ jobs:
       - name: Upload snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: snapshot
+          name: snapshot-items
           path: |
             snapshot.html
-            static/*.pdf
             media/**/*
             js/**/*
             data/**/*
+            ${{ steps.config.outputs.pdf_uri }}
 
       - name: Upload validation reports
         if: ${{ always() }}
