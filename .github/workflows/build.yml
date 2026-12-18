@@ -112,8 +112,10 @@ jobs:
         if: ${{ steps.config.outputs.pdf == 'true' }}
         run: |
           pdf_uri="${{ steps.config.outputs.pdf_uri }}"
-          # echo "${pdf_uri%/*}"
-          mkdir -p "${pdf_uri%/*}"
+          #echo "${pdf_uri%/*}"          
+          if [["${pdf_uri%/*}" != ""]]; then
+            mkdir -p "${pdf_uri%/*}"
+          fi
 
       - name: Blokkeer raw.githubusercontent.com-links in bronbestand
         shell: bash
