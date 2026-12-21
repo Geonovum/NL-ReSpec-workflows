@@ -147,6 +147,7 @@ jobs:
 
       - name: Generate HTML snapshot
         run: npx --yes respec@37.3.2 --localhost --disable-sandbox --timeout 120 --src index.html --out snapshot.html
+        #todo detect errorMissingConfigs
 
       - name: Normaliseer mermaid-diagrammen in snapshot
         run: |

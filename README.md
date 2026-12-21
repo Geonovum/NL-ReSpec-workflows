@@ -59,6 +59,13 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
+Terugdraaien (v1 naar v1.1.0, zie ook *"Move major version tag"*):
+
+```bash
+git tag -fa v1 -m "reset v1 -> v1.1.0" 5796594
+git push origin "refs/tags/v1" --force    
+```
+
 ## Testen
 
 Pull requests draaien **Template regression checks**: de build en de visuele
