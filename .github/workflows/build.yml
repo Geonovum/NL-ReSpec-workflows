@@ -85,38 +85,9 @@ jobs:
           echo "should_commit=true" >> "$GITHUB_OUTPUT"
           echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
 
-      - name: Check for alternateFormats via Node
-        id: config
-        run: |
-          # # Maak config require-baar
-          # cp ./js/config.js config.js
-          # echo "module.exports = { respecConfig };" >> config.js
-          # # Laat Node bepalen of er een PDF entry is (en exitcode gebruiken)
-          # if node -e "const {respecConfig}=require('./config.js');
-          #   const ok = Array.isArray(respecConfig.alternateFormats)
-          #   && respecConfig.alternateFormats.some(f => f && f.label==='pdf' && f.uri);
-          #   if (!ok) process.exit(1);" ; then
-          #   uri=$(node -e "const {respecConfig}=require('./config.js'); console.log(((respecConfig.alternateFormats||[]).find((f) => f.label==='pdf' && f.uri)|| {uri:null}).uri);") 
-          #   echo "pdf_uri=$uri" >> $GITHUB_OUTPUT
-          #   echo "pdf=true" >> $GITHUB_OUTPUT
-          # else
-          #   echo "pdf=false" >> $GITHUB_OUTPUT
-          # fi
-          # todo uitzoeken, pdf uitzetten
-          echo "pdf=false" >> $GITHUB_OUTPUT
-
       - name: Prepare directories
         run: |
           mkdir -p "$RUNNER_TEMP/nl-respec-validation"
-
-      - name: Prepare directories PDF
-        if: ${{ steps.config.outputs.pdf == 'true' }}
-        run: |
-          pdf_uri="${{ steps.config.outputs.pdf_uri }}"
-          pdf_path="$(dirname $pdf_uri)"
-          if [[ "$pdf_path" != '.' ]]; then
-            mkdir -p "$pdf_path"
-          fi
 
       - name: Blokkeer raw.githubusercontent.com-links in bronbestand
         shell: bash
@@ -160,6 +131,34 @@ jobs:
         run: |
           if [ -f scripts/check-localized-header-links.mjs ]; then
             node scripts/check-localized-header-links.mjs snapshot.html
+          fi
+
+      - name: Check for alternateFormats via Node
+        id: config
+        run: |
+          # Maak config require-baar
+          cp ./js/config.js config.js
+          echo "module.exports = { respecConfig };" >> config.js
+
+          # Laat Node bepalen of er een PDF entry is (en exitcode gebruiken)
+          if node -e "const {respecConfig}=require('./config.js');
+            const ok = Array.isArray(respecConfig.alternateFormats)
+            && respecConfig.alternateFormats.some(f => f && f.label==='pdf' && f.uri);
+            if (!ok) process.exit(1);" ; then
+            uri=$(node -e "const {respecConfig}=require('./config.js'); console.log(((respecConfig.alternateFormats||[]).find((f) => f.label==='pdf' && f.uri)|| {uri:null}).uri);") 
+            echo "pdf_uri=$uri" >> $GITHUB_OUTPUT
+            echo "pdf=true" >> $GITHUB_OUTPUT
+          else
+            echo "pdf=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Prepare directories PDF
+        if: ${{ steps.config.outputs.pdf == 'true' }}
+        run: |
+          pdf_uri="${{ steps.config.outputs.pdf_uri }}"
+          pdf_path="$(dirname $pdf_uri)"
+          if [[ "$pdf_path" != '.' ]]; then
+            mkdir -p "$pdf_path"
           fi
 
       - name: Copy pdf.js if needed
