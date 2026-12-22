@@ -118,7 +118,7 @@ jobs:
           fi
 
       - name: Generate HTML snapshot
-        run: npx --yes respec@37.3.2 --localhost --disable-sandbox --timeout 120 --src index.html --out snapshot.html
+        run: npx --yes respec@37.3.2 --localhost --haltonerror --disable-sandbox --timeout 120 --src index.html --out snapshot.html
         #todo detect errorMissingConfigs
 
       - name: Normaliseer mermaid-diagrammen in snapshot
@@ -132,6 +132,26 @@ jobs:
           if [ -f scripts/check-localized-header-links.mjs ]; then
             node scripts/check-localized-header-links.mjs snapshot.html
           fi
+      
+      - name: Prepare publication for validation
+        run: |
+          set -euo pipefail
+
+          PUBLICATION_DIR="$GITHUB_WORKSPACE/publication-validation"
+          rm -rf "$PUBLICATION_DIR"
+          mkdir -p "$PUBLICATION_DIR"
+          cp snapshot.html "$PUBLICATION_DIR/index.html"
+
+          for dir in data media js css; do
+            if [[ -d "$dir" ]]; then
+              cp -R "$dir" "$PUBLICATION_DIR/"
+            fi
+          done
+
+                    find "$PUBLICATION_DIR" -type f \
+            \( -name '*.respec.html' -o -name '*.respec.catalog.xhtml' \) \
+            -delete
+
 
       - name: Check for alternateFormats via Node
         id: config
@@ -187,25 +207,6 @@ jobs:
           # echo "pdf_uri=${{ steps.config.outputs.pdf_uri }}"
           # mv *.pdf ${{ steps.config.outputs.pdf_uri }}
 
-      - name: Prepare publication for validation
-        run: |
-          set -euo pipefail
-
-          PUBLICATION_DIR="$GITHUB_WORKSPACE/publication-validation"
-          rm -rf "$PUBLICATION_DIR"
-          mkdir -p "$PUBLICATION_DIR"
-          cp snapshot.html "$PUBLICATION_DIR/index.html"
-
-          for dir in data media js css; do
-            if [[ -d "$dir" ]]; then
-              cp -R "$dir" "$PUBLICATION_DIR/"
-            fi
-          done
-
-          find "$PUBLICATION_DIR" -type f \
-            \( -name '*.respec.html' -o -name '*.respec.catalog.xhtml' \) \
-            -delete
-
       - name: Prepare publication for validation PDF
         if: ${{ steps.config.outputs.pdf == 'true' }}
         run: |
@@ -215,6 +216,7 @@ jobs:
 
       # Dezelfde controle (versie en opties) draait bij de PR-controle van
       # docs.geostandaarden.nl; zie .github/actions/.
+      # Na PDF aanmaak vanwege melding. Alternatief is om deze te negeren.
       - name: Validate publication HTML
         id: publication-html
         uses: ./.nl-respec-tooling/.github/actions/validate-html
