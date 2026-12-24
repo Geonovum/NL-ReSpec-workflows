@@ -26,6 +26,11 @@ const VIEWPORTS = [
   { name: "mobile", width: 390, height: 1200 },
 ];
 
+// pngjs rekent met 32-bits offsets en kan geen afbeelding groter dan 2 GiB aan.
+// Lange documenten worden daarom in segmenten vastgelegd en vergeleken.
+// Houd dit een veelvoud van de viewporthoogte.
+const SEGMENT_HEIGHT = 12_000;
+
 function parseArgs(argv) {
   const args = {};
 
@@ -198,40 +203,53 @@ async function getPageMetrics(page) {
   });
 }
 
-async function captureViewportWidthFullPage(page, imagePath, viewport, pageHeight) {
-  const target = new PNG({ width: viewport.width, height: pageHeight });
-
-  for (let y = 0; y < pageHeight; y += viewport.height) {
-    const height = Math.min(viewport.height, pageHeight - y);
-
-    await page.evaluate((scrollY) => {
-      window.scrollTo(0, scrollY);
-    }, y);
-    await page.waitForTimeout(50);
-
-    const tileBuffer = await page.screenshot({
-      clip: {
-        x: 0,
-        y: 0,
-        width: viewport.width,
-        height,
-      },
-    });
-    const tile = PNG.sync.read(tileBuffer);
-    PNG.bitblt(tile, target, 0, 0, viewport.width, height, 0, y);
-  }
-
-  await writeFile(imagePath, PNG.sync.write(target));
+function segmentName(prefix, index) {
+  return `${prefix}-${String(index + 1).padStart(3, "0")}.png`;
 }
 
-async function capturePage(page, url, imagePath, selectors, viewport) {
+async function captureSegments(page, outDir, prefix, viewport, pageHeight) {
+  const images = [];
+
+  for (let top = 0; top < pageHeight; top += SEGMENT_HEIGHT) {
+    const segmentHeight = Math.min(SEGMENT_HEIGHT, pageHeight - top);
+    const target = new PNG({ width: viewport.width, height: segmentHeight });
+
+    for (let offset = 0; offset < segmentHeight; offset += viewport.height) {
+      const height = Math.min(viewport.height, segmentHeight - offset);
+
+      await page.evaluate((scrollY) => {
+        window.scrollTo(0, scrollY);
+      }, top + offset);
+      await page.waitForTimeout(50);
+
+      const tileBuffer = await page.screenshot({
+        clip: {
+          x: 0,
+          y: 0,
+          width: viewport.width,
+          height,
+        },
+      });
+      const tile = PNG.sync.read(tileBuffer);
+      PNG.bitblt(tile, target, 0, 0, viewport.width, height, 0, offset);
+    }
+
+    const image = segmentName(prefix, images.length);
+    await writeFile(path.join(outDir, image), PNG.sync.write(target));
+    images.push(image);
+  }
+
+  return images;
+}
+
+async function capturePage(page, url, outDir, prefix, selectors, viewport) {
   await waitForStablePage(page, url);
   await applyIgnoredSelectors(page, selectors);
 
   const metrics = await getPageMetrics(page);
-  await captureViewportWidthFullPage(page, imagePath, viewport, metrics.scrollHeight);
+  const images = await captureSegments(page, outDir, prefix, viewport, metrics.scrollHeight);
 
-  return metrics;
+  return { metrics, images };
 }
 
 function padPng(source, width, height) {
@@ -244,33 +262,62 @@ function padPng(source, width, height) {
   return target;
 }
 
-async function compareImages(basePath, headPath, diffPath) {
-  const base = PNG.sync.read(await readFile(basePath));
-  const head = PNG.sync.read(await readFile(headPath));
-  const width = Math.max(base.width, head.width);
-  const height = Math.max(base.height, head.height);
-  const paddedBase = padPng(base, width, height);
-  const paddedHead = padPng(head, width, height);
-  const diff = new PNG({ width, height });
-  const diffPixels = pixelmatch(
-    paddedBase.data,
-    paddedHead.data,
-    diff.data,
-    width,
-    height,
-    { threshold: 0.1 },
-  );
+async function readSegment(outDir, image) {
+  // Is de ene pagina langer, dan heeft de andere hier geen segment meer.
+  return image
+    ? PNG.sync.read(await readFile(path.join(outDir, image)))
+    : new PNG({ width: 0, height: 0 });
+}
 
-  await writeFile(diffPath, PNG.sync.write(diff));
+async function compareSegments(outDir, baseImages, headImages, prefix) {
+  const diffImages = [];
+  let diffPixels = 0;
+  let totalPixels = 0;
+  let width = 0;
+  let baseHeight = 0;
+  let headHeight = 0;
+
+  for (let index = 0; index < Math.max(baseImages.length, headImages.length); index += 1) {
+    const base = await readSegment(outDir, baseImages[index]);
+    const head = await readSegment(outDir, headImages[index]);
+    const height = Math.max(base.height, head.height);
+    width = Math.max(base.width, head.width);
+
+    const diff = new PNG({ width, height });
+    diffPixels += pixelmatch(
+      padPng(base, width, height).data,
+      padPng(head, width, height).data,
+      diff.data,
+      width,
+      height,
+      { threshold: 0.1 },
+    );
+    totalPixels += width * height;
+    baseHeight += base.height;
+    headHeight += head.height;
+
+    const image = segmentName(prefix, index);
+    await writeFile(path.join(outDir, image), PNG.sync.write(diff));
+    diffImages.push(image);
+  }
 
   return {
+    diffImages,
     diffPixels,
-    totalPixels: width * height,
-    ratio: diffPixels / (width * height),
-    baseSize: `${base.width}x${base.height}`,
-    headSize: `${head.width}x${head.height}`,
-    comparedSize: `${width}x${height}`,
+    totalPixels,
+    ratio: diffPixels / totalPixels,
+    baseSize: `${width}x${baseHeight}`,
+    headSize: `${width}x${headHeight}`,
+    comparedSize: `${width}x${Math.max(baseHeight, headHeight)}`,
   };
+}
+
+function renderShots(label, images) {
+  const shots = images
+    .map((image) => `<a href="${escapeHtml(image)}"><img loading="lazy" src="${escapeHtml(image)}" alt="${escapeHtml(image)}"></a>`)
+    .join("");
+
+  return `<figure><figcaption>${escapeHtml(label)}</figcaption><div class="shot">${shots}</div></figure>`;
 }
 
 async function writeReports(outDir, results, threshold, failOnDifference) {
@@ -307,9 +354,9 @@ async function writeReports(outDir, results, threshold, failOnDifference) {
       <p>Base: ${escapeHtml(result.baseSize)}. Head: ${escapeHtml(result.headSize)}. Compared at ${escapeHtml(result.width)}px viewport width.</p>
       ${renderOverflowDetails(result)}
       <div class="grid">
-        <figure><figcaption><a href="${escapeHtml(result.baseImage)}">Base</a></figcaption><div class="shot"><img src="${escapeHtml(result.baseImage)}"></div></figure>
-        <figure><figcaption><a href="${escapeHtml(result.headImage)}">Head</a></figcaption><div class="shot"><img src="${escapeHtml(result.headImage)}"></div></figure>
-        <figure><figcaption><a href="${escapeHtml(result.diffImage)}">Diff</a></figcaption><div class="shot"><img src="${escapeHtml(result.diffImage)}"></div></figure>
+        ${renderShots("Base", result.baseImages)}
+        ${renderShots("Head", result.headImages)}
+        ${renderShots("Diff", result.diffImages)}
       </div>
     </section>
   `).join("\n");
@@ -467,40 +514,38 @@ async function main() {
         viewport: { width: viewport.width, height: viewport.height },
       });
 
-      const baseImage = `base-${viewport.name}.png`;
-      const headImage = `head-${viewport.name}.png`;
-      const diffImage = `diff-${viewport.name}.png`;
-
-      const baseMetrics = await capturePage(
+      const { metrics: baseMetrics, images: baseImages } = await capturePage(
         page,
         `${baseServer.url}/${pagePath}`,
-        path.join(outDir, baseImage),
+        outDir,
+        `base-${viewport.name}`,
         ignoredSelectors,
         viewport,
       );
 
-      const headMetrics = await capturePage(
+      const { metrics: headMetrics, images: headImages } = await capturePage(
         page,
         `${headServer.url}/${pagePath}`,
-        path.join(outDir, headImage),
+        outDir,
+        `head-${viewport.name}`,
         ignoredSelectors,
         viewport,
       );
 
       await page.close();
 
-      const comparison = await compareImages(
-        path.join(outDir, baseImage),
-        path.join(outDir, headImage),
-        path.join(outDir, diffImage),
+      const comparison = await compareSegments(
+        outDir,
+        baseImages,
+        headImages,
+        `diff-${viewport.name}`,
       );
 
       results.push({
         ...viewport,
         ...comparison,
-        baseImage,
-        headImage,
-        diffImage,
+        baseImages,
+        headImages,
         baseMetrics,
         headMetrics,
         changed: comparison.ratio > threshold,
